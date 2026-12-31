@@ -345,6 +345,22 @@ pub enum ModelCommand {
         #[arg(long)]
         language: Option<String>,
     },
+    /// Measure an installed model's speed and word error rate on a manifest
+    /// of WAV files, as JSON lines. Linux and Windows.
+    #[command(hide = true)]
+    Benchmark {
+        manifest: std::path::PathBuf,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        language: Option<String>,
+        /// Full passes discarded before measuring.
+        #[arg(long, default_value_t = 1)]
+        warmups: usize,
+        /// Full measured passes; the first one is scored.
+        #[arg(long, default_value_t = 3)]
+        runs: usize,
+    },
     /// Copy a GGUF speech model into Hex after checking its header,
     /// and print its id. The original is left as it is.
     Import {
@@ -765,6 +781,19 @@ fn offline_model(command: ModelCommand) -> u8 {
             );
             Ok(())
         }
+        ModelCommand::Benchmark {
+            manifest,
+            model,
+            language,
+            warmups,
+            runs,
+        } => crate::transcription::benchmark::run(
+            &manifest,
+            warmups,
+            runs,
+            crate::transcription::benchmark::Backend::Installed(selection(model, language)?),
+            false,
+        ),
         _ => unreachable!("Hex carries out the other model commands"),
     })())
 }
