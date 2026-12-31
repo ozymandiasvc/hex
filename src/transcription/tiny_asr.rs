@@ -132,6 +132,7 @@ impl TinyAsrTranscriber {
             &limit,
             |candidates| auto.detector.detect(samples, candidates),
             |language| self.decode(samples, language, DEFAULT_BEAM),
+            |language| self.decode_led_in(samples, language),
         )?;
         if let (Some(languages), Some(limit)) = (&auto.languages, &chosen) {
             languages.heard(limit, &pick);
@@ -220,12 +221,14 @@ fn retry_unwritten(
     Ok(transcript)
 }
 
-/// Runs in the likeliest of `limit`'s languages and, when that writes nothing
-/// though speech was heard, once more in the next likeliest.
+/// Runs in the likeliest of `limit`'s languages and, when that writes nothing,
+/// once more in the next likeliest. Only then does the first language get its
+/// retry ([`retry_unwritten`]): earlier, it could hide a wrong pick.
 fn in_likeliest(
     limit: &LanguageLimit,
     detect: impl Fn(&[&str]) -> Option<(String, f32)>,
     run: impl Fn(&str) -> Result<Decoded>,
+    again: impl Fn(&str) -> Result<Transcript>,
 ) -> Result<(Transcript, LanguagePick)> {
     let mut candidates: Vec<&str> = limit.allowed.iter().map(String::as_str).collect();
     let Some((language, probability)) = detect(&candidates) else {
@@ -239,7 +242,8 @@ fn in_likeliest(
             allowed_mass: None,
             fell_back: true,
         };
-        return Ok((run(language)?.transcript, pick));
+        let transcript = retry_unwritten(run(language)?, || again(language))?;
+        return Ok((transcript, pick));
     };
     let first = run(&language)?;
     let pick = |language, allowed_mass| LanguagePick {
@@ -258,7 +262,8 @@ fn in_likeliest(
             }
         }
     }
-    Ok((first.transcript, pick(language, probability)))
+    let transcript = retry_unwritten(first, || again(&language))?;
+    Ok((transcript, pick(language, probability)))
 }
 
 /// One segment per piece the recognizer cut at a pause.
@@ -453,6 +458,10 @@ mod tests {
                 let text = if language == spoken { "text" } else { "" };
                 Ok(decoded(text, true))
             },
+            |language| {
+                runs.borrow_mut().push(format!("{language} again"));
+                Ok(Transcript::default())
+            },
         )
         .unwrap();
         (transcript.text, pick, runs.into_inner())
@@ -471,22 +480,26 @@ mod tests {
         let (text, pick, runs) = auto(&["en", "es"], None, &["en", "es"], "es");
         assert_eq!((text.as_str(), runs.join(",")), ("text", "en,es".into()));
         assert_eq!(pick.language.as_deref(), Some("es"));
-        // Never a third time, and nothing written keeps the first pick.
+        // Never a third language: the first gets its retry last, and nothing
+        // written keeps the first pick.
         let all = ["en", "es", "it", "pt"];
         let (text, pick, runs) = auto(&all, None, &all, "pt");
-        assert_eq!((text.as_str(), runs.join(",")), ("", "en,es".into()));
+        assert_eq!(
+            (text.as_str(), runs.join(",")),
+            ("", "en,es,en again".into())
+        );
         assert_eq!(pick.language.as_deref(), Some("en"));
         let (_, _, runs) = auto(&["es"], None, &["es"], "en");
-        assert_eq!(runs, ["es"]);
+        assert_eq!(runs, ["es", "es again"]);
     }
 
     #[test]
     fn auto_without_clear_speech_uses_the_fallback_once() {
         let (_, pick, runs) = auto(&["en", "es"], Some("es"), &[], "en");
-        assert_eq!(runs, ["es"]);
+        assert_eq!(runs, ["es", "es again"]);
         assert!(pick.fell_back);
         let (_, _, runs) = auto(&["en", "es"], None, &[], "es");
-        assert_eq!(runs, ["en"]);
+        assert_eq!(runs, ["en", "en again"]);
     }
 
     #[test]
