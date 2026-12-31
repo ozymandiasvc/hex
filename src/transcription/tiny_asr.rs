@@ -78,6 +78,12 @@ impl TinyAsrTranscriber {
         })
     }
 
+    /// One piece of a dictation cut at a pause. It keeps the "..." that says
+    /// the speaker went on; [`settle_pauses`] resolves it once all are in.
+    pub(super) fn piece(&self, samples: &[f32]) -> Result<Transcript> {
+        self.run(samples, &self.selection.language)
+    }
+
     /// `samples` (16 kHz mono) in the selected language, with its own word
     /// times; empty when its voice detector hears no speech.
     pub(super) fn transcript(&self, samples: &[f32]) -> Result<Transcript> {
@@ -92,6 +98,10 @@ impl TinyAsrTranscriber {
         } else {
             &self.selection.language
         };
+        self.run(samples, language).map(closed)
+    }
+
+    fn run(&self, samples: &[f32], language: &str) -> Result<Transcript> {
         let mut run = Transcription::new(&self.models, language, DEFAULT_BEAM)
             .map_err(|error| eyre!("transcription failed: {error}"))?;
         run.push(samples);
@@ -104,13 +114,7 @@ impl TinyAsrTranscriber {
 fn assemble(pieces: impl Iterator<Item = Vec<Word>>) -> Transcript {
     let ms = |seconds: f32| (f64::from(seconds) * 1_000.0).round() as i64;
     let mut transcript = Transcript::default();
-    let mut pieces = pieces.peekable();
-    while let Some(mut words) = pieces.next() {
-        if pieces.peek().is_none()
-            && let Some(last) = words.last_mut()
-        {
-            close_sentence(&mut last.text);
-        }
+    for words in pieces {
         let mut text = String::new();
         for word in &words {
             if !text.is_empty() && !word.join {
@@ -143,9 +147,34 @@ fn assemble(pieces: impl Iterator<Item = Vec<Word>>) -> Transcript {
 
 /// TinyASR ends a clip with "..." when it thinks the speaker had more to say.
 /// Whoever let go of the shortcut was done, so it becomes a full stop.
-fn close_sentence(last_word: &mut String) {
-    if let Some(word) = last_word.strip_suffix("...") {
-        *last_word = format!("{word}.");
+fn close_sentence(text: &mut String) {
+    if let Some(said) = text.strip_suffix("...") {
+        *text = format!("{said}.");
+    }
+}
+
+/// `transcript` as a whole clip, its end closed ([`close_sentence`]).
+fn closed(mut transcript: Transcript) -> Transcript {
+    close_sentence(&mut transcript.text);
+    for spans in [&mut transcript.segments, &mut transcript.words] {
+        if let Some(last) = spans.last_mut() {
+            close_sentence(&mut last.text);
+        }
+    }
+    transcript
+}
+
+/// Resolves the "..." of a dictation's pieces in order: the sentence goes on
+/// after a pause, so it is dropped there, and the last piece with text ends
+/// with a full stop.
+pub(crate) fn settle_pauses(pieces: &mut [String]) {
+    let last = pieces.iter().rposition(|piece| !piece.trim().is_empty());
+    for (index, piece) in pieces.iter_mut().enumerate() {
+        if Some(index) == last {
+            close_sentence(piece);
+        } else if let Some(said) = piece.strip_suffix("...") {
+            *piece = said.trim_end().to_owned();
+        }
     }
 }
 
@@ -188,11 +217,35 @@ mod tests {
 
     #[test]
     fn a_clip_cut_after_its_last_word_ends_with_a_full_stop() {
-        let text = |last: &str| assemble([vec![word(last, 0.0, 1.0)]].into_iter()).text;
+        let clip = |last: &str| closed(assemble([vec![word(last, 0.0, 1.0)]].into_iter()));
+        let text = |last: &str| clip(last).text;
         assert_eq!(text("bombillas..."), "bombillas.");
         assert_eq!(text("bombillas."), "bombillas.");
         assert_eq!(text("bombillas?"), "bombillas?");
         assert_eq!(text("bombillas"), "bombillas");
+        let clip = clip("bombillas...");
+        assert_eq!(clip.segments[0].text, "bombillas.");
+        assert_eq!(clip.words[0].text, "bombillas.");
+    }
+
+    #[test]
+    fn a_pause_inside_a_sentence_does_not_end_it() {
+        let settled = |pieces: &[&str]| {
+            let mut pieces: Vec<String> = pieces.iter().map(|&piece| piece.into()).collect();
+            settle_pauses(&mut pieces);
+            pieces
+        };
+        assert_eq!(
+            settled(&["Es una cultura de que...", "Forma parte un grupo..."]),
+            ["Es una cultura de que", "Forma parte un grupo."]
+        );
+        assert_eq!(
+            settled(&["Hola...", ""]),
+            ["Hola.", ""],
+            "a piece without text is not the end"
+        );
+        // Marks TinyASR was sure of stay.
+        assert_eq!(settled(&["Hola.", "¿Qué?"]), ["Hola.", "¿Qué?"]);
     }
 
     #[test]

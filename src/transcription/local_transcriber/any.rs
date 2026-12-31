@@ -182,6 +182,16 @@ impl LocalTranscriber {
         }
     }
 
+    /// One piece of a longer dictation, cut at a pause.
+    pub(crate) fn transcribe_piece(&mut self, samples: &[f32]) -> Result<Heard> {
+        match self {
+            Self::Gguf(model) => model.transcribe_with_language(samples),
+            Self::TinyAsr(model) => model
+                .piece(samples)
+                .map(|transcript| Heard::new(transcript.text, None)),
+        }
+    }
+
     /// See [`GgufTranscriber::transcribe_timed`].
     pub(crate) fn transcribe_timed(&mut self, mut samples: Vec<f32>) -> Result<Transcript> {
         match self {
