@@ -17,6 +17,10 @@ use crate::transcription::transcript::{Transcript, TranscriptSegment};
 
 const RECOGNIZER: &str = "en-es-it-pt.tzf";
 const VOICE_DETECTOR: &str = "silero_vad.onnx";
+/// Silence [`retry_unwritten`] puts before a clip (0.3 s), and the beam it
+/// searches with: the pair that rescued the most empty clips.
+const RETRY_LEAD_MS: i64 = 300;
+const RETRY_BEAM: usize = 1;
 
 pub struct TinyAsrTranscriber {
     models: Models,
@@ -102,12 +106,57 @@ impl TinyAsrTranscriber {
     }
 
     fn run(&self, samples: &[f32], language: &str) -> Result<Transcript> {
-        let mut run = Transcription::new(&self.models, language, DEFAULT_BEAM)
+        let first = self.decode(samples, language, DEFAULT_BEAM)?;
+        retry_unwritten(first, || self.decode_led_in(samples, language))
+    }
+
+    /// `samples` once more, the way [`retry_unwritten`] wants them.
+    fn decode_led_in(&self, samples: &[f32], language: &str) -> Result<Transcript> {
+        let mut led_in = vec![0.0; RETRY_LEAD_MS as usize * 16];
+        led_in.extend_from_slice(samples);
+        self.decode(&led_in, language, RETRY_BEAM)
+            .map(|decoded| decoded.transcript)
+    }
+
+    fn decode(&self, samples: &[f32], language: &str, beam: usize) -> Result<Decoded> {
+        let mut run = Transcription::new(&self.models, language, beam)
             .map_err(|error| eyre!("transcription failed: {error}"))?;
         run.push(samples);
         run.finish();
-        Ok(assemble(run))
+        let transcript = assemble(&mut run);
+        Ok(Decoded {
+            transcript,
+            heard_speech: run.position() > 0.0,
+        })
     }
+}
+
+struct Decoded {
+    transcript: Transcript,
+    /// Whether the voice detector passed any of the clip to the recognizer.
+    heard_speech: bool,
+}
+
+/// `first`, or `again` when speech was heard and nothing written: now and then
+/// the recognizer writes nothing for a clip it can read once it starts a
+/// little later ([`RETRY_LEAD_MS`]).
+fn retry_unwritten(
+    first: Decoded,
+    again: impl FnOnce() -> Result<Transcript>,
+) -> Result<Transcript> {
+    if !first.transcript.text.is_empty() || !first.heard_speech {
+        return Ok(first.transcript);
+    }
+    let mut transcript = again()?;
+    tracing::info!(
+        rescued = !transcript.text.is_empty(),
+        "TinyASR wrote nothing for speech; decoded it again"
+    );
+    for span in transcript.segments.iter_mut().chain(&mut transcript.words) {
+        span.start_ms = (span.start_ms - RETRY_LEAD_MS).max(0);
+        span.end_ms = (span.end_ms - RETRY_LEAD_MS).max(0);
+    }
+    Ok(transcript)
 }
 
 /// One segment per piece the recognizer cut at a pause.
@@ -246,6 +295,33 @@ mod tests {
         );
         // Marks TinyASR was sure of stay.
         assert_eq!(settled(&["Hola.", "¿Qué?"]), ["Hola.", "¿Qué?"]);
+    }
+
+    fn decoded(text: &str, heard_speech: bool) -> Decoded {
+        let words = (!text.is_empty()).then(|| vec![word(text, 0.2, 0.9)]);
+        Decoded {
+            transcript: assemble(words.into_iter()),
+            heard_speech,
+        }
+    }
+
+    #[test]
+    fn only_speech_that_wrote_nothing_is_decoded_again() {
+        let never = || -> Result<Transcript> { panic!("decoded again") };
+        let kept = retry_unwritten(decoded("Hola.", true), never).unwrap();
+        assert_eq!(kept.text, "Hola.");
+        assert_eq!(kept.segments[0].start_ms, 200);
+        assert_eq!(retry_unwritten(decoded("", false), never).unwrap().text, "");
+    }
+
+    #[test]
+    fn a_rescued_clip_keeps_its_own_times() {
+        let again = || Ok(assemble([vec![word("Hola.", 0.2, 0.9)]].into_iter()));
+        let rescued = retry_unwritten(decoded("", true), again).unwrap();
+        assert_eq!(rescued.text, "Hola.");
+        for spans in [&rescued.segments, &rescued.words] {
+            assert_eq!((spans[0].start_ms, spans[0].end_ms), (0, 600));
+        }
     }
 
     #[test]
