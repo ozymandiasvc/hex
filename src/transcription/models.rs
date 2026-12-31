@@ -1173,7 +1173,9 @@ mod tests {
         }));
         assert_eq!(tiny.size_label(), "38 MB");
         assert_eq!(*tiny.languages, ["en", "es", "it", "pt"]);
-        assert!(!tiny.streams && !tiny.supports_language(AUTO_LANGUAGE));
+        assert!(!tiny.streams && tiny.reports_language());
+        assert_eq!(tiny.default_language(), "en", "Auto is never the default");
+        assert_eq!(tiny.runtime_language_hint(AUTO_LANGUAGE), None);
         for language in ["en", "es"] {
             assert_eq!(tiny.runtime_language_hint(language), Some(language));
             assert!(

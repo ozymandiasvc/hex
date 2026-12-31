@@ -177,8 +177,8 @@ impl LocalTranscriber {
         match self {
             Self::Gguf(model) => model.transcribe_with_language(samples),
             Self::TinyAsr(model) => model
-                .transcript(samples)
-                .map(|transcript| Heard::new(transcript.text, None)),
+                .transcript_and_language(samples)
+                .map(|(transcript, language)| Heard::new(transcript.text, language)),
         }
     }
 
@@ -188,7 +188,7 @@ impl LocalTranscriber {
             Self::Gguf(model) => model.transcribe_with_language(samples),
             Self::TinyAsr(model) => model
                 .piece(samples)
-                .map(|transcript| Heard::new(transcript.text, None)),
+                .map(|(transcript, language)| Heard::new(transcript.text, language)),
         }
     }
 
