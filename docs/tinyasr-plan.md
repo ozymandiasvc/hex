@@ -1,6 +1,6 @@
 # Plan: native TinyASR support in Hex (draft, no code)
 
-Status: draft for Federico's review, Dec 31, 2026. Nothing is implemented yet. Based on three research threads run on Federico's Windows PC (Ryzen 5 7600X3D, Windows 11, MSVC, Rust 1.100.1).
+Status: draft for the owner's review, Dec 31, 2026. Nothing is implemented yet. Based on three research threads run on the owner's Windows PC (Ryzen 5 7600X3D, Windows 11, MSVC, Rust 1.100.1).
 
 ## 1. What the research established
 
@@ -37,20 +37,20 @@ Status: draft for Federico's review, Dec 31, 2026. Nothing is implemented yet. B
 ## 4. Language handling (es / en / Auto)
 
 - Hex setting `en`, `es`, `it`, `pt`: pass the plain code through. TinyASR rejects `auto`, `es-MX`, `pt-BR` and empty strings.
-- `auto`: run tinylid restricted to the user's "Only my languages" if set, otherwise `en, es` for Federico (the four-way choice was worse for Spanish). Compare candidates with each other rather than using a fixed confidence cutoff. On a close call, use the last confident language. **If the transcript is empty but speech was detected, retry with the next candidate**, so a wrong guess never loses the dictation. Report the chosen language.
+- `auto`: run tinylid restricted to the user's "Only my languages" if set, otherwise `en, es` for the owner (the four-way choice was worse for Spanish). Compare candidates with each other rather than using a fixed confidence cutoff. On a close call, use the last confident language. **If the transcript is empty but speech was detected, retry with the next candidate**, so a wrong guess never loses the dictation. Report the chosen language.
 - Until Auto is measured on 2 to 5 s clips, default to an explicit language.
 - Mixed Spanish and English inside one clip is a known limitation: one language per clip.
 
 ## 5. Labs gating
 
-Hex's `AGENTS.md` says new or unproven features start in Labs, off by default; the bot reply on #4961 says speech models normally go straight into the picker. Recommendation: in our fork, ship it behind a Labs toggle (`labs.tinyasr`, following Parakeet Ultra: `is_labs_gated` in `models.rs:109`, `available_where` in `definitions.rs:180`, `labs/feature.rs:179`, `labs/gates.rs:393`) until the benchmark against Parakeet v3 is done, then decide. Federico decides.
+Hex's `AGENTS.md` says new or unproven features start in Labs, off by default; the bot reply on #4961 says speech models normally go straight into the picker. Recommendation: in our fork, ship it behind a Labs toggle (`labs.tinyasr`, following Parakeet Ultra: `is_labs_gated` in `models.rs:109`, `available_where` in `definitions.rs:180`, `labs/feature.rs:179`, `labs/gates.rs:393`) until the benchmark against Parakeet v3 is done, then decide. The owner decides.
 
 ## 6. Licensing and notices
 
 - Add a TinyASR section to `THIRD_PARTY_NOTICES.md`: library and INT4 models by Dmytro Karaush and Telegram, Apache-2.0, commit `c2e03f26`; HF tree URL for the pinned revision (a test in `models.rs:1475` requires it); YODAS v3 training data credit (CC BY 3.0); Silero VAD MIT notice; credit alesha-pro/tinyasr-server if its patches are adopted. Ship the Apache-2.0 text with the app.
 - Weights are not committed to the repo; Hex downloads them.
 
-## 7. PR breakdown (all on ozymandiasvc/hex, base `dev`, never merged without Federico's OK)
+## 7. PR breakdown (all on ozymandiasvc/hex, base `dev`, never merged without the owner's OK)
 
 1. **Vendor TinyASR.** `vendor/tinyasr/**`, root `Cargo.toml` (dependency + exclude + dev profile), `Cargo.lock`, `nix/package.nix`, `THIRD_PARTY_NOTICES.md`. Check: Windows release build and clippy.
 2. **Catalog and bundle installer.** `src/transcription/definitions.rs`, `artifacts.rs`, `models.rs`, new `model_bundle.rs`, `preparation.rs`, `readiness.rs`, `local_api/model_prepare.rs`, `control/cli/local_models.rs`, `custom_models.rs`, `found_models.rs`, `app_settings.rs` (tight line cap). UI: `src/rune_ui/picker/facts.rs` (size and blurb arms), `src/rune_ui/picker.rs`, `src/rune_ui/picker/list.rs`, `speech_model.rs` (`is_gguf()` swaps), i18n strings in all 14 languages. Labs toggle files if gated.
@@ -63,7 +63,7 @@ Hex's `AGENTS.md` says new or unproven features start in Labs, off by default; t
 - Unit: stable id, language mapping, combined size, installer failures (bad hash, truncated or oversized gzip, cancel, resume, lock contention, crash before receipt), Auto candidate limits and empty-text retry, idle unload, delete removes the bundle.
 - CLI smoke with a separate `HEX_APPLICATION_SUPPORT_DIR`: install, status, check, transcribe in en, es and auto, remove. Dictation path with `HEX_AUDIO_FIXTURE`; model switching mid-session.
 - End to end on Windows: hotkey, speak Spanish, hotkey, text pasted into Notepad and a browser text box; same in English.
-- Benchmark: TinyASR vs Parakeet v3, Whisper large-v3-turbo, Qwen3-ASR 0.6B (and Parakeet Unified for English). At least 200 FLEURS clips per language, 2 s and 5 s cuts, about 30 of Federico's own dictations per language including mixed. Same normaliser, WER with confidence intervals, empty-output and wrong-language rates, cold load, warm p50/p95, peak memory, only when background CPU is under about 10%.
+- Benchmark: TinyASR vs Parakeet v3, Whisper large-v3-turbo, Qwen3-ASR 0.6B (and Parakeet Unified for English). At least 200 FLEURS clips per language, 2 s and 5 s cuts, about 30 of the owner's own dictations per language including mixed. Same normaliser, WER with confidence intervals, empty-output and wrong-language rates, cold load, warm p50/p95, peak memory, only when background CPU is under about 10%.
 - Suggested bar: Spanish WER within 1.5 points of Parakeet v3, 5 s clips under 200 ms p95 on an idle PC, no lost dictations in Auto.
 
 ## 9. Risks
@@ -76,7 +76,7 @@ Hex's `AGENTS.md` says new or unproven features start in Labs, off by default; t
 - Trailing "..." when a clip is cut right after the last word.
 - Baseline Hex release build on this PC was still running at wrap-up (see report).
 
-## 10. Open decisions for Federico
+## 10. Open decisions for the owner
 
 1. Labs toggle or straight into the picker?
 2. Vendor `vendor/tinyasr` (recommended) or a code-only fork?
