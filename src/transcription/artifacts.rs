@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use super::definitions::GgufArtifact;
+use super::model_bundle::{BundleFile, ModelBundle};
 
 pub(super) const PARAKEET_V3_LANGUAGES: &[&str] = &[
     "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt", "mt",
@@ -15,6 +16,43 @@ pub(super) const QWEN_LANGUAGES: &[&str] = &[
 pub(super) const COHERE_LANGUAGES: &[&str] = &[
     "en", "fr", "de", "es", "it", "pt", "nl", "pl", "el", "ar", "ja", "zh", "vi", "ko",
 ];
+
+/// TinyASR's int4 recognizer for four languages, the voice detector it cuts
+/// pauses with, and tinylid, which tells its languages apart. `tinypar`, which
+/// only breaks long text into paragraphs, is left out.
+pub(super) const TINYASR_BUNDLE: ModelBundle = ModelBundle {
+    folder: "tinyasr",
+    repository: "TelegramMessenger/TinyASR",
+    revision: "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    architecture: "tinyasr",
+    files: &[
+        BundleFile {
+            remote: "models/en-es-it-pt.tzf.gz",
+            name: "en-es-it-pt.tzf",
+            gz_bytes: 32_201_841,
+            gz_sha256: "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+            bytes: 36_923_569,
+            sha256: "93d31b5893148bc52012611ad0075fd84d1b51eee5b32bac8fca39fa1c8afdf3",
+        },
+        BundleFile {
+            remote: "models/silero_vad.onnx.gz",
+            name: "silero_vad.onnx",
+            gz_bytes: 1_936_861,
+            gz_sha256: "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+            bytes: 2_204_103,
+            sha256: "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+        },
+        BundleFile {
+            remote: "models/tinylid.bin.gz",
+            name: "tinylid.bin",
+            gz_bytes: 3_877_996,
+            gz_sha256: "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+            bytes: 4_443_098,
+            sha256: "fd4535843d26625a3267b5ca269e145007c62188da718672930bb409653e64bc",
+        },
+    ],
+};
+pub(super) const TINYASR_LANGUAGES: &[&str] = &["en", "es", "it", "pt"];
 
 pub(super) const PARAKEET_V2_ARTIFACT: GgufArtifact = GgufArtifact {
     filename: Cow::Borrowed("parakeet-tdt-0.6b-v2-Q8_0.gguf"),

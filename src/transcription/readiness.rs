@@ -25,7 +25,7 @@ pub struct ModelReadiness {
 /// Evaluates `model`'s readiness for `language`.
 pub fn readiness(model: &ModelDefinition, language: &str) -> ModelReadiness {
     let installed = is_installed(model, language);
-    let verified = if model.runtime.is_gguf() {
+    let verified = if model.runtime.is_downloaded() {
         is_verified(model)
     } else {
         installed
@@ -39,7 +39,7 @@ pub fn readiness(model: &ModelDefinition, language: &str) -> ModelReadiness {
     }
 }
 
-/// Whether `model` can run for `language`: installed, and for a GGUF file
+/// Whether `model` can run for `language`: installed, and for a download
 /// checked against its pinned artifact. A file another app downloaded
 /// becomes ready once a full check records it (found_models::adopt_catalog).
 pub fn is_ready(model: &ModelDefinition, language: &str) -> bool {
@@ -129,7 +129,7 @@ pub fn catalog_models(language: &str) -> Vec<CatalogModelInfo> {
         .filter(|model| model.available())
         .map(|model| {
             let status = readiness(&model, language);
-            let managed = !model.runtime.is_gguf();
+            let managed = !model.runtime.is_downloaded();
             CatalogModelInfo {
                 id: model.id,
                 id_str: model.id.as_str().to_string(),

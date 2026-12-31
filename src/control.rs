@@ -23,6 +23,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::transcription::models::ModelLabs;
+
 use crate::app_settings::{RemoteReadiness, RemoteTranscriptionBackend, RemoteUseFor};
 use crate::dictation::vocabulary::{self, VocabularyEntry};
 
@@ -1110,11 +1112,7 @@ pub fn model_selection(
     model: &str,
     language: Option<&str>,
 ) -> Result<crate::transcription::models::TranscriptionSelection, ControlError> {
-    let labs = ModelLabs {
-        k_quants: crate::labs::k_quant_models(),
-        parakeet_ultra: crate::labs::parakeet_ultra(),
-    };
-    model_selection_where(settings, model, language, labs)
+    model_selection_where(settings, model, language, ModelLabs::current())
 }
 
 /// The selection `hex model use` or `install` asks for, as
@@ -1189,6 +1187,7 @@ pub fn model_selection_in(
         k_quants: Feature::KQuantModels.enabled_under(settings, policy)
             && crate::labs::k_quants_run_on(settings.transcription_device),
         parakeet_ultra: Feature::ParakeetUltra.enabled_under(settings, policy),
+        tinyasr: Feature::TinyAsr.enabled_under(settings, policy),
     };
     model_selection_where(settings, model, language, labs)
 }
@@ -1201,15 +1200,6 @@ fn k_quant_requirement() -> &'static str {
         "its weights need Labs › Smaller model files and the speech engine on the CPU: \
          hex labs on k-quant-models && hex settings set transcription_device cpu"
     }
-}
-
-/// The Labs that gate which models can be chosen.
-#[derive(Clone, Copy)]
-struct ModelLabs {
-    /// Labs › Smaller model files.
-    k_quants: bool,
-    /// Labs › Parakeet Ultra.
-    parakeet_ultra: bool,
 }
 
 /// [`model_selection`] against `labs` rather than this process's Labs
@@ -1264,12 +1254,19 @@ fn model_selection_where(
             ));
         }
     }
-    if parsed == Some(TranscriptionModelId::ParakeetUltra) && !labs.parakeet_ultra {
+    let needs_lab = match parsed {
+        Some(TranscriptionModelId::ParakeetUltra) if !labs.parakeet_ultra => {
+            Some("Parakeet Ultra: hex labs on parakeet-ultra")
+        }
+        Some(TranscriptionModelId::TinyAsr) if !labs.tinyasr => {
+            Some("TinyASR: hex labs on tinyasr")
+        }
+        _ => None,
+    };
+    if let Some(lab) = needs_lab {
         return Err(ControlError::new(
             "model-unavailable",
-            format!(
-                "`{model}` can't be used: turn on Labs › Parakeet Ultra: hex labs on parakeet-ultra"
-            ),
+            format!("`{model}` can't be used: turn on Labs › {lab}"),
         ));
     }
     // An import whose weights use the K quants runs only with its Labs
@@ -1286,7 +1283,7 @@ fn model_selection_where(
     let id = parsed
         .filter(|id| {
             let definition = crate::transcription::models::definition(*id);
-            definition.available_where(k_quants, labs.parakeet_ultra)
+            definition.available_where(labs)
         })
         .ok_or_else(|| {
             ControlError::new(
@@ -1301,8 +1298,7 @@ fn model_selection_where(
         selection.language = language.into();
     }
     let definition = crate::transcription::models::definition(id);
-    let ultra = labs.parakeet_ultra;
-    crate::transcription::models::validate_where(&selection, k_quants, ultra).map_err(|error| {
+    crate::transcription::models::validate_where(&selection, labs).map_err(|error| {
         let supported = if definition.languages.contains(&"*") {
             "any language code Hex knows (en, de, fr, ja, …)".to_owned()
         } else {
@@ -1555,7 +1551,7 @@ mod tests {
         let settings = crate::app_settings::AppSettings::default();
         let labs = |k_quants| ModelLabs {
             k_quants,
-            parakeet_ultra: false,
+            ..ModelLabs::default()
         };
         let error = model_selection_where(&settings, k_quant.as_str(), Some("en"), labs(false))
             .unwrap_err();

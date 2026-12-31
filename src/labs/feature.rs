@@ -332,6 +332,7 @@ define_features! {
     MeetingImportCli => labs(meeting_import_cli), "meeting-import-cli", Meetings, Everyone, MACOS, 20261218;
     KeyboardShortcuts => labs(keyboard_shortcuts), "keyboard-shortcuts", Shortcuts, Dev, EVERY, 20261218;
     RefinedNavigation => labs(refined_navigation), "refined-navigation", Dictation, Dev, EVERY, 20261222;
+    TinyAsr => labs(tinyasr), "tinyasr", Models, Dev, WINDOWS_LINUX, 20261231;
     SpaceAfterDictation => labs(space_after_dictation), "space-after-dictation", Output, Everyone, EVERY, 20261230;
     RemoteDictation => labs(remote_dictation), "remote-dictation", Models, Everyone, EVERY, 20261224;
 }
@@ -408,15 +409,22 @@ impl Feature {
         }
     }
 
-    /// Why turning this feature off is refused now: Parakeet Ultra stays on
+    /// Why turning this feature off is refused now: a model's lab stays on
     /// while it is the dictation model, until a switch to another succeeds.
     pub fn off_refusal(self, settings: &AppSettings) -> Option<&'static str> {
-        (self == Self::ParakeetUltra
-            && settings.transcription.model
-                == crate::transcription::models::TranscriptionModelId::ParakeetUltra)
-            .then_some(
+        use crate::transcription::models::TranscriptionModelId;
+        let (model, refusal) = match self {
+            Self::ParakeetUltra => (
+                TranscriptionModelId::ParakeetUltra,
                 "Parakeet Ultra is the dictation model; choose another model before turning it off",
-            )
+            ),
+            Self::TinyAsr => (
+                TranscriptionModelId::TinyAsr,
+                "TinyASR is the dictation model; choose another model before turning it off",
+            ),
+            _ => return None,
+        };
+        (settings.transcription.model == model).then_some(refusal)
     }
 
     pub fn set(self, settings: &mut AppSettings, on: bool) {

@@ -394,6 +394,12 @@ pub fn parakeet_ultra() -> bool {
     feature_on(Feature::ParakeetUltra)
 }
 
+/// TinyASR joins the catalog (read wherever a model is listed, chosen, or
+/// run).
+pub fn tinyasr() -> bool {
+    feature_on(Feature::TinyAsr)
+}
+
 /// Labs › Dictation stats: History's summary of retained dictations, the
 /// daily rollup that outlives retention, and `hex history stats` (read as
 /// each entry is recorded, when the History pane reloads, and when the

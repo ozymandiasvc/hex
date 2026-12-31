@@ -232,7 +232,7 @@ mod proof;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcription::models::{MODELS, definition};
+    use crate::transcription::models::{MODELS, ModelRuntime, definition};
 
     fn chosen(codes: &[&str]) -> Vec<String> {
         codes.iter().map(|code| (*code).to_owned()).collect()
@@ -391,7 +391,7 @@ mod tests {
     fn the_engine_agrees_with_the_catalog_on_installed_models() {
         let mut checked = 0;
         for model in MODELS {
-            if !model.runtime.is_gguf()
+            if !matches!(model.runtime, ModelRuntime::Gguf(_))
                 || !model.supports_language_detection
                 || !crate::transcription::models::is_installed(model, AUTO_LANGUAGE)
             {

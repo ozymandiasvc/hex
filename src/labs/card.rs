@@ -44,6 +44,7 @@ impl Feature {
             Self::DoubleTapModifiers => "Double-tap Option, Command, or Globe",
             Self::BenchmarkDetails => "Model test details",
             Self::ParakeetUltra => "Parakeet Ultra",
+            Self::TinyAsr => "TinyASR",
             Self::StandaloneSpecialKeys => "Special keys alone",
             Self::HistoryStats => "Dictation stats",
             Self::HistoryStatsStrip => "Stats on History",
@@ -246,6 +247,9 @@ impl Feature {
             }
             Self::BenchmarkDetails => {
                 "Show each speech model's error rate, language, and how it was tested, in the model list"
+            }
+            Self::TinyAsr => {
+                "Offer TinyASR, a very small model from Telegram for English, Spanish, Italian, and Portuguese, in the speech model list"
             }
             Self::ParakeetUltra => {
                 "Offer Parakeet Ultra, a tuned Parakeet v3 from Moondream, in the speech model list"
