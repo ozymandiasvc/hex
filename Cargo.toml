@@ -12,10 +12,11 @@ repository = "https://github.com/anomalyco/hex"
 # never builds them: they compile only as the macOS, Linux, and Windows dependencies
 # of Annotate, and `-p scrawl-capture` / `-p capture-core` test and lint
 # them. The root package is a member without being listed; listing "." would
-# defeat `exclude`.
+# defeat `exclude`. `vendor/tinyasr` is third-party source kept unmodified
+# (`vendor/tinyasr/UPSTREAM.md`), so Hex's lints and formatting skip it.
 [workspace]
 members = ["crates/console", "crates/router"]
-exclude = ["crates/capture", "crates/capture-core"]
+exclude = ["crates/capture", "crates/capture-core", "vendor/tinyasr"]
 
 [[test]]
 name = "keyboard_layout"
@@ -38,6 +39,10 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Unoptimized INT4 kernels run far slower than real time.
+[profile.dev.package.tinyasr]
+opt-level = 3
 
 # Shipped executables carry no symbol table (about 11 MB on Linux). Panic
 # backtraces lose function names; debug builds keep them.
@@ -99,6 +104,9 @@ serde_path_to_error = "0.1"
 sha2 = "0.11.0"
 # `hex transcribe`'s media reader. Opus decodes through `opuscule`.
 symphonia = { version = "0.5.5", default-features = false, features = ["wav", "aiff", "caf", "mp3", "flac", "ogg", "vorbis", "mkv", "isomp4", "aac", "alac", "pcm"] }
+# TinyASR's recognizer, vendored from its Apache-2.0 source. Never the crates.io
+# package of the same name, which is labeled GPL-3.0.
+tinyasr = { path = "vendor/tinyasr" }
 tract-onnx = { version = "=0.23.11", default-features = false }
 tract-linalg = { version = "=0.23.11", features = ["multithread-mm"] }
 tracing = "0.1.44"

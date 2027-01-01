@@ -1,0 +1,24 @@
+# Hex's manifest for the vendored source; UPSTREAM.md lists what differs from
+# upstream's.
+[package]
+name = "tinyasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Lightweight on-device speech recognition with INT4 models"
+repository = "https://github.com/dkaraush/tinyasr"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+# Upstream's own suite runs with `cargo test --manifest-path`.
+doctest = false
+
+[features]
+default = ["std"]
+std = []
+c-api = []
+
+# Upstream code is kept byte for byte, so its lints are not Hex's to fix.
+[lints.rust]
+dead_code = "allow"
