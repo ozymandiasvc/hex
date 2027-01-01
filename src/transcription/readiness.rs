@@ -68,7 +68,7 @@ pub fn vocabulary_use_for_architecture(architecture: &str) -> VocabularyUse {
 pub fn reports_language_for_architecture(architecture: &str) -> bool {
     matches!(
         architecture,
-        "whisper" | "qwen3_asr" | "cohere_v2" | "sensevoice"
+        "whisper" | "qwen3_asr" | "cohere_v2" | "sensevoice" | "tinyasr"
     )
 }
 

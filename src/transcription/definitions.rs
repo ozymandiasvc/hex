@@ -304,8 +304,8 @@ impl ModelDefinition {
     }
 
     /// How Labs › Only my languages limits this model's Auto, as Settings
-    /// shows it before the model loads: Whisper, Qwen3-ASR, and Cohere
-    /// Transcribe 2 pick among the chosen languages; everything transcribe.cpp
+    /// shows it before the model loads: Whisper, Qwen3-ASR, Cohere Transcribe
+    /// 2, and TinyASR pick among the chosen languages; everything transcribe.cpp
     /// decodes through Parakeet (v3 and its kin, Nemotron 3.5) and Granite's
     /// CTC head block other writing systems. Imports follow their
     /// architecture. A loaded model's own capability decides each run
@@ -315,7 +315,7 @@ impl ModelDefinition {
             return AutoLanguages::None;
         }
         match self.architecture() {
-            Some("whisper" | "qwen3_asr" | "cohere_v2") => AutoLanguages::Pick,
+            Some("whisper" | "qwen3_asr" | "cohere_v2" | "tinyasr") => AutoLanguages::Pick,
             Some("parakeet" | "granite_speech5_ctc") => AutoLanguages::Script,
             _ => AutoLanguages::None,
         }
@@ -402,8 +402,8 @@ impl ModelDefinition {
 
     /// Whether a run with no language asked for reports the language the
     /// model heard, so Clean up what I say can run on its Auto dictations
-    /// heard as English. Whisper, Qwen3-ASR, Cohere Transcribe 2, and
-    /// SenseVoice do; Parakeet (with the models built on it), Cohere
+    /// heard as English. Whisper, Qwen3-ASR, Cohere Transcribe 2, SenseVoice,
+    /// and TinyASR do; Parakeet (with the models built on it), Cohere
     /// Transcribe 1, GigaAM, Granite, and Apple Speech detect the language
     /// without saying which.
     pub fn reports_language(&self) -> bool {
@@ -766,9 +766,10 @@ pub const MODELS: &[ModelDefinition] = &[
         streams: false,
         runtime: ModelRuntime::TinyAsr(&TINYASR_BUNDLE),
         languages: languages(TINYASR_LANGUAGES),
-        // It transcribes in exactly the language it is given.
+        // It transcribes in exactly the language it is given; on Auto,
+        // tinylid picks that language first.
         accepts_language_hint: true,
-        supports_language_detection: false,
+        supports_language_detection: true,
     },
     ModelDefinition {
         id: TranscriptionModelId::AppleSpeech,
