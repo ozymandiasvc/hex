@@ -317,12 +317,12 @@ impl DictationWorker {
         let state = Arc::new(Mutex::new(WorkerState::default()));
 
         let (_, selection) = crate::app_settings::transcription_selection();
-        // Labs › Free memory when idle parks a GGUF model at launch too:
+        // Labs › Free memory when idle parks a downloaded model at launch too:
         // the first dictation reloads it, so memory stays free until then.
         // Apple Speech holds no model of Hex's and stays loaded.
         let parked = crate::transcription::remote::RemoteCapture::active()
             || (crate::labs::unload_idle().is_some()
-                && validate(&selection).is_ok_and(|definition| definition.runtime.is_gguf()));
+                && validate(&selection).is_ok_and(|definition| definition.runtime.is_downloaded()));
         let engine = if parked {
             TranscriptionEngine::start_parked(selection)
         } else {

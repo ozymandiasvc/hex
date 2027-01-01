@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 use super::artifacts::{PARAKEET_V3_LANGUAGES, QWEN_LANGUAGES};
 pub use super::custom_models::CustomModelId;
+pub(crate) use super::definitions::ModelLabs;
 pub use super::definitions::{
     AUTO_LANGUAGE, AutoLanguages, GgufArtifact, MODELS, ModelDefinition, ModelRef, ModelRuntime,
     VocabularyUse,
@@ -52,6 +53,7 @@ pub enum TranscriptionModelId {
     NbWhisperMedium,
     KbWhisperMedium,
     GraniteSpeech5,
+    TinyAsr,
     AppleSpeech,
     Custom(CustomModelId),
 }
@@ -94,6 +96,7 @@ impl TranscriptionModelId {
             Self::NbWhisperMedium => "nb_whisper_medium",
             Self::KbWhisperMedium => "kb_whisper_medium",
             Self::GraniteSpeech5 => "granite_speech_5",
+            Self::TinyAsr => "tinyasr",
             Self::AppleSpeech => "apple_speech",
             Self::Custom(id) => id.as_str(),
         }
@@ -103,11 +106,11 @@ impl TranscriptionModelId {
         matches!(self, Self::Custom(_))
     }
 
-    /// A model behind its own Labs toggle: an import, or Parakeet Ultra. A
-    /// saved choice of one stays saved while it can't run, and the listener
+    /// A model behind its own Labs toggle: an import, Parakeet Ultra, or
+    /// TinyASR. A saved choice of one stays saved while it can't run, and the listener
     /// runs a fallback (`custom_models::runnable`).
     pub const fn is_labs_gated(self) -> bool {
-        matches!(self, Self::Custom(_) | Self::ParakeetUltra)
+        matches!(self, Self::Custom(_) | Self::ParakeetUltra | Self::TinyAsr)
     }
 }
 
@@ -138,6 +141,7 @@ impl FromStr for TranscriptionModelId {
             "nb_whisper_medium" => Ok(Self::NbWhisperMedium),
             "kb_whisper_medium" => Ok(Self::KbWhisperMedium),
             "granite_speech_5" => Ok(Self::GraniteSpeech5),
+            "tinyasr" => Ok(Self::TinyAsr),
             "apple_speech" => Ok(Self::AppleSpeech),
             _ => CustomModelId::parse(value)
                 .map(Self::Custom)
@@ -411,26 +415,20 @@ pub fn validate_saved(selection: &TranscriptionSelection) -> Result<()> {
 }
 
 pub fn validate(selection: &TranscriptionSelection) -> Result<ModelRef> {
-    validate_where(
-        selection,
-        crate::labs::k_quant_models(),
-        crate::labs::parakeet_ultra(),
-    )
+    validate_where(selection, ModelLabs::current())
 }
 
-/// [`validate`] against `k_quants` and `parakeet_ultra` rather than this
-/// process's Labs switches, so a test or `hex settings apply` can decide
-/// them from settings.
+/// [`validate`] against `labs` rather than this process's switches, so a test
+/// or `hex settings apply` can decide them from settings.
 pub(crate) fn validate_where(
     selection: &TranscriptionSelection,
-    k_quants: bool,
-    parakeet_ultra: bool,
+    labs: ModelLabs,
 ) -> Result<ModelRef> {
     if !is_known_language(&selection.language) {
         bail!("unsupported transcription language: {}", selection.language);
     }
     let model = definition(selection.model);
-    if !model.available_where(k_quants, parakeet_ultra) {
+    if !model.available_where(labs) {
         bail!("{} is unavailable", model.name);
     }
     if !model.supports_language(&selection.language) {
@@ -480,9 +478,14 @@ pub fn max_audio_chunk_samples(architecture: &str, max_audio_ms: i64) -> Option<
         .checked_mul(16)
 }
 
+/// The model's file, or the folder of one made of several.
 pub fn model_path(model: &ModelDefinition) -> Result<PathBuf> {
-    let ModelRuntime::Gguf(artifact) = &model.runtime else {
-        bail!("{} is managed by macOS and has no model path", model.name);
+    let artifact = match &model.runtime {
+        ModelRuntime::Gguf(artifact) => artifact,
+        ModelRuntime::TinyAsr(bundle) => return bundle.directory(),
+        ModelRuntime::AppleSpeech => {
+            bail!("{} is managed by macOS and has no model path", model.name)
+        }
     };
     let managed = models_dir()?.join(artifact.local_name());
     // A catalog model another app downloaded (one already in use, or an
@@ -514,6 +517,7 @@ pub fn is_installed(model: &ModelDefinition, language: &str) -> bool {
         ModelRuntime::Gguf(artifact) => model_path(model)
             .and_then(|path| Ok(fs::metadata(path)?.len() == artifact.bytes))
             .unwrap_or(false),
+        ModelRuntime::TinyAsr(bundle) => bundle.is_installed(),
         #[cfg(target_os = "macos")]
         ModelRuntime::AppleSpeech => crate::apple_speech::AppleSpeech::is_ready(language),
         #[cfg(not(target_os = "macos"))]
@@ -524,6 +528,9 @@ pub fn is_installed(model: &ModelDefinition, language: &str) -> bool {
 pub fn is_verified(model: &ModelDefinition) -> bool {
     if let TranscriptionModelId::Custom(id) = model.id {
         return super::custom_models::status(id) == super::custom_models::Status::Ready;
+    }
+    if let ModelRuntime::TinyAsr(bundle) = &model.runtime {
+        return bundle.is_verified();
     }
     let Ok(path) = model_path(model) else {
         return false;
@@ -540,6 +547,9 @@ pub fn verify_installed(model: &ModelDefinition, canceled: &AtomicBool) -> Resul
     check_canceled(canceled)?;
     if let TranscriptionModelId::Custom(id) = model.id {
         return super::custom_models::verify(id, canceled);
+    }
+    if let ModelRuntime::TinyAsr(bundle) = &model.runtime {
+        return bundle.verify(&model.name, canceled);
     }
     let path = model_path(model)?;
     // Receipts for found files live with Hex, never beside the file.
@@ -575,8 +585,12 @@ pub fn remove_installed(model: &ModelDefinition) -> Result<()> {
     if let TranscriptionModelId::Custom(id) = model.id {
         return super::custom_models::remove(id);
     }
-    if !model.runtime.is_gguf() {
-        bail!("{} is managed by macOS and cannot be deleted", model.name);
+    match &model.runtime {
+        ModelRuntime::Gguf(_) => {}
+        ModelRuntime::TinyAsr(bundle) => return bundle.remove(crate::meeting::move_to_trash),
+        ModelRuntime::AppleSpeech => {
+            bail!("{} is managed by macOS and cannot be deleted", model.name)
+        }
     }
     let path = model_path(model)?;
     // A found file is only forgotten.
@@ -602,14 +616,7 @@ pub(crate) fn remove_installed_at_with(
     if !directory.is_dir() {
         return Ok(());
     }
-    let lock = File::create(directory.join(".download.lock"))?;
-    match lock.try_lock_exclusive() {
-        Ok(()) => {}
-        Err(error) if lock_contended(&error) => {
-            bail!("A model download is in progress. Try again when it finishes.")
-        }
-        Err(error) => return Err(error.into()),
-    }
+    let _lock = lock_for_removal(directory)?;
     delete_set_aside_in(directory);
     for file in [
         path.to_path_buf(),
@@ -686,10 +693,26 @@ fn delete_set_aside_in(directory: &Path) {
     }
 }
 
+/// Takes the download lock to delete a model, or says why it can't be now.
+pub(super) fn lock_for_removal(directory: &Path) -> Result<File> {
+    let lock = File::create(directory.join(".download.lock"))?;
+    match lock.try_lock_exclusive() {
+        Ok(()) => Ok(lock),
+        Err(error) if lock_contended(&error) => {
+            bail!("A model download is in progress. Try again when it finishes.")
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Takes the models folder's download lock. While another process holds it
 /// (`hex model install` in a terminal, or another Hex), `waiting` hears every
 /// attempt, so a caller can report that process's progress.
-fn lock_downloads(directory: &Path, canceled: &AtomicBool, waiting: impl Fn()) -> Result<File> {
+pub(super) fn lock_downloads(
+    directory: &Path,
+    canceled: &AtomicBool,
+    waiting: impl Fn(),
+) -> Result<File> {
     let lock = File::create(directory.join(".download.lock"))?;
     loop {
         check_canceled(canceled)?;
@@ -747,18 +770,24 @@ pub fn download_with_stage_progress(
     downloaded_bytes: &AtomicU64,
     stage: &AtomicU8,
 ) -> Result<PathBuf> {
-    let ModelRuntime::Gguf(artifact) = &model.runtime else {
-        bail!("{} is installed and managed by macOS", model.name);
-    };
-    // An import has nothing to download: Hex checks its own copy. A catalog
-    // model another app already downloaded is checked and used where it is.
-    let path = if model.id.is_custom() || model_path(model).is_ok_and(|path| in_place(&path)) {
-        ModelPreparationStage::Verifying.store(stage);
-        let path = verify_installed(model, canceled)?;
-        downloaded_bytes.store(artifact.bytes, Ordering::Relaxed);
-        path
-    } else {
-        download_artifact(artifact, &model.name, canceled, downloaded_bytes, stage)?
+    let path = match &model.runtime {
+        // An import has nothing to download: Hex checks its own copy. A catalog
+        // model another app already downloaded is checked and used where it is.
+        ModelRuntime::Gguf(artifact)
+            if model.id.is_custom() || model_path(model).is_ok_and(|path| in_place(&path)) =>
+        {
+            ModelPreparationStage::Verifying.store(stage);
+            let path = verify_installed(model, canceled)?;
+            downloaded_bytes.store(artifact.bytes, Ordering::Relaxed);
+            path
+        }
+        ModelRuntime::Gguf(artifact) => {
+            download_artifact(artifact, &model.name, canceled, downloaded_bytes, stage)?
+        }
+        ModelRuntime::TinyAsr(bundle) => {
+            bundle.download(&model.name, canceled, downloaded_bytes, stage)?
+        }
+        ModelRuntime::AppleSpeech => bail!("{} is installed and managed by macOS", model.name),
     };
     // In the background, so an installed model activates at once even
     // offline. Until the detector lands, dictation and meetings keep their
@@ -875,13 +904,7 @@ fn download_artifact(
     );
     if let Err(error) = fetched {
         check_canceled(canceled)?;
-        // The first line is the reason onboarding and Settings show.
-        let host = super::hf_endpoint::endpoint_host();
-        bail!(
-            "{error}\n\nCheck your connection, then retry, or choose a model file. \
-             On a managed network, ask IT to allow downloads from {host} and \
-             its download CDN. Download progress is kept for retry."
-        );
+        return Err(download_failed(&error));
     }
     check_canceled(canceled)?;
     if let Err(error) = verify_and_promote_partial(
@@ -900,6 +923,17 @@ fn download_artifact(
         return Err(error);
     }
     Ok(destination)
+}
+
+/// What a failed model download says. Its first line is the reason onboarding
+/// and Settings show.
+pub(super) fn download_failed(error: &color_eyre::Report) -> color_eyre::Report {
+    let host = super::hf_endpoint::endpoint_host();
+    eyre!(
+        "{error}\n\nCheck your connection, then retry, or choose a model file. \
+         On a managed network, ask IT to allow downloads from {host} and \
+         its download CDN. Download progress is kept for retry."
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1009,7 +1043,7 @@ fn write_artifact_receipt(path: &Path, artifact: &GgufArtifact) -> Result<()> {
     write_json_atomically(&verification_receipt_path(path), &receipt)
 }
 
-fn check_canceled(canceled: &AtomicBool) -> Result<()> {
+pub(super) fn check_canceled(canceled: &AtomicBool) -> Result<()> {
     if canceled.load(Ordering::Relaxed) {
         bail!("model download canceled");
     }
@@ -1127,6 +1161,39 @@ mod tests {
                 "Fluid Speech Pro is never recommended ({language})"
             );
         }
+    }
+
+    #[test]
+    fn tinyasr_is_offered_only_with_its_lab_and_a_saved_choice_survives() {
+        let tiny = definition(TranscriptionModelId::TinyAsr);
+        assert!(!tiny.available_where(ModelLabs::default()));
+        assert!(tiny.available_where(ModelLabs {
+            tinyasr: true,
+            ..ModelLabs::default()
+        }));
+        assert_eq!(tiny.size_label(), "38 MB");
+        assert_eq!(*tiny.languages, ["en", "es", "it", "pt"]);
+        assert!(!tiny.streams && !tiny.supports_language(AUTO_LANGUAGE));
+        for language in ["en", "es"] {
+            assert_eq!(tiny.runtime_language_hint(language), Some(language));
+            assert!(
+                choices_for_runtime(language)
+                    .iter()
+                    .all(|choice| choice.model.id != tiny.id),
+                "TinyASR is never recommended ({language})"
+            );
+        }
+        let saved = TranscriptionSelection {
+            model: tiny.id,
+            language: "es".into(),
+        };
+        assert!(validate_saved(&saved).is_ok());
+        assert!(validate_where(&saved, ModelLabs::default()).is_err());
+        let mut settings = crate::app_settings::AppSettings::default();
+        let lab = crate::labs::Feature::TinyAsr;
+        assert!(lab.off_refusal(&settings).is_none());
+        settings.transcription = saved;
+        assert!(lab.off_refusal(&settings).is_some());
     }
 
     #[test]
@@ -1442,7 +1509,7 @@ mod tests {
             .iter()
             .filter_map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => Some(artifact.as_ref()),
-                ModelRuntime::AppleSpeech => None,
+                _ => None,
             })
             .chain([&SPEECH_DETECTOR_ARTIFACT]);
         for artifact in artifacts {
@@ -1481,19 +1548,19 @@ mod tests {
             .iter()
             .filter_map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => Some(artifact.as_ref()),
-                ModelRuntime::AppleSpeech => None,
+                _ => None,
             })
-            .chain([&SPEECH_DETECTOR_ARTIFACT]);
-        for artifact in artifacts {
-            let url = format!(
-                "https://huggingface.co/{}/tree/{}",
-                artifact.repository, artifact.revision
-            );
+            .chain([&SPEECH_DETECTOR_ARTIFACT])
+            .map(|artifact| (artifact.repository, artifact.revision));
+        let bundles = MODELS.iter().filter_map(|model| match &model.runtime {
+            ModelRuntime::TinyAsr(bundle) => Some((bundle.repository, bundle.revision)),
+            _ => None,
+        });
+        for (repository, revision) in artifacts.chain(bundles) {
+            let url = format!("https://huggingface.co/{repository}/tree/{revision}");
             assert!(
                 notices.contains(&url),
-                "{} ({}) is missing from THIRD_PARTY_NOTICES.md",
-                artifact.filename,
-                artifact.repository
+                "{repository} is missing from THIRD_PARTY_NOTICES.md"
             );
         }
     }
@@ -1509,7 +1576,7 @@ mod tests {
             .filter(|model| model.streams)
             .map(|model| match &model.runtime {
                 ModelRuntime::Gguf(artifact) => artifact.variant.to_string(),
-                ModelRuntime::AppleSpeech => panic!("a streaming model has a GGUF artifact"),
+                _ => panic!("a streaming model has a GGUF artifact"),
             })
             .collect::<Vec<_>>();
         assert_eq!(
@@ -1586,6 +1653,7 @@ mod tests {
             (TranscriptionModelId::GigaAmV3, "gigaam_v3"),
             (TranscriptionModelId::NbWhisperMedium, "nb_whisper_medium"),
             (TranscriptionModelId::KbWhisperMedium, "kb_whisper_medium"),
+            (TranscriptionModelId::TinyAsr, "tinyasr"),
             (TranscriptionModelId::AppleSpeech, "apple_speech"),
         ] {
             assert_eq!(id.as_str(), name);

@@ -101,6 +101,7 @@ mod stills;
 mod strings;
 mod style;
 mod text_language;
+mod tinyasr;
 mod toggle_stop_immediately;
 mod traditional_chinese;
 mod transcript_edits;
@@ -416,6 +417,7 @@ pub(super) fn all_translations() -> impl Iterator<Item = &'static (&'static str,
         routing::TRANSLATIONS,
         chinese_output::TRANSLATIONS,
         cohere_v2::TRANSLATIONS,
+        tinyasr::TRANSLATIONS,
         classic_indicator::TRANSLATIONS,
         meet_app::TRANSLATIONS,
         bluetooth_warm::TRANSLATIONS,

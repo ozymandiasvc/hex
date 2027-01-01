@@ -200,7 +200,10 @@ fn model_row(ui: &Ui, p: Paint, entry: &Entry) -> El {
             .a11y_hidden(),
     );
     // A catalog model behind its own Labs toggle says so.
-    if def.id == TranscriptionModelId::ParakeetUltra {
+    if matches!(
+        def.id,
+        TranscriptionModelId::ParakeetUltra | TranscriptionModelId::TinyAsr
+    ) {
         title = title.child(Badge::new(tr("Labs")).build(p.k));
     }
     let line = |key: &str, copy: String, color| {
@@ -310,7 +313,7 @@ fn model_row(ui: &Ui, p: Paint, entry: &Entry) -> El {
 fn delete_button(ui: &Ui, p: Paint, entry: &Entry, free: bool) -> Option<El> {
     let def = &entry.def;
     let id = def.id;
-    let deletable = entry.state == State::Downloaded && free && def.runtime.is_gguf();
+    let deletable = entry.state == State::Downloaded && free && def.runtime.is_downloaded();
     if !deletable {
         return None;
     }

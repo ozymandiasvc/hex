@@ -27,6 +27,7 @@ pub(crate) mod languages;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(crate) mod local_transcriber;
 pub(crate) mod model_benchmarks;
+pub(crate) mod model_bundle;
 pub(crate) mod model_details;
 pub(crate) mod models;
 pub(crate) mod noisy_speech;
@@ -140,6 +141,8 @@ impl Transcriber {
                 .map(Box::new)
                 .map(Self::Gguf),
             ModelRuntime::AppleSpeech => AppleSpeech::load(selection).map(Self::AppleSpeech),
+            // Its lab isn't offered on macOS, so `validate` refuses it first.
+            ModelRuntime::TinyAsr(_) => Err(eyre!("TinyASR doesn't run on macOS yet")),
         }
     }
 

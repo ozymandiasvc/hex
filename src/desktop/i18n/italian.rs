@@ -24,6 +24,7 @@ const PARTS: &[&[(&str, &str)]] = &[
     super::remember_redaction::ITALIAN,
     super::step_markers::ITALIAN,
     super::remote_transcription::ITALIAN,
+    super::tinyasr::ITALIAN,
     super::models_dev::ITALIAN,
     super::capture_intro::ITALIAN,
 ];

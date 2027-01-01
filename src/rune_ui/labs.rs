@@ -1043,20 +1043,23 @@ fn rows(ui: &Ui) -> Vec<Row> {
     if caps.airpods_direct_capture {
         rows.push(row(Feature::AirPodsDirectCapture, Some(&MIC)));
     }
-    let ultra_locked = Feature::ParakeetUltra.managed().is_none()
-        && Feature::ParakeetUltra.off_refusal(&ui.settings).is_some();
-    let ultra = row(Feature::ParakeetUltra, None);
-    // A managed row already says so.
-    rows.push(if ultra.locked || !ultra_locked {
-        ultra
-    } else {
-        Row {
-            locked: true,
-            about: tr("On while it is the dictation model. Choose another model to turn it off.")
+    for feature in [Feature::ParakeetUltra, Feature::TinyAsr] {
+        let in_use = feature.managed().is_none() && feature.off_refusal(&ui.settings).is_some();
+        let model = row(feature, None);
+        // A managed row already says so.
+        rows.push(if model.locked || !in_use {
+            model
+        } else {
+            Row {
+                locked: true,
+                about: tr(
+                    "On while it is the dictation model. Choose another model to turn it off.",
+                )
                 .into(),
-            ..ultra
-        }
-    });
+                ..model
+            }
+        });
+    }
     if caps.share_shortcut {
         rows.push(row(Feature::ShareShortcut, Some(&KEYBOARD)));
     }
@@ -1133,7 +1136,7 @@ fn flip(ui: &mut Ui, lab: Lab) {
         return;
     }
     let on = !feature.on(&ui.settings);
-    // Parakeet Ultra stays on while it dictates; its card says why.
+    // A model's lab stays on while it dictates; its card says why.
     if !on && feature.off_refusal(&ui.settings).is_some() {
         return;
     }

@@ -502,7 +502,7 @@ pub fn imported() -> Vec<Imported> {
             definition: ModelRef::Custom(Arc::clone(&entry.definition)),
             architecture: match &entry.definition.runtime {
                 ModelRuntime::Gguf(artifact) => artifact.architecture,
-                ModelRuntime::AppleSpeech => "",
+                _ => "",
             },
             sha256: entry.manifest.sha256.clone(),
             source: entry.manifest.source.clone(),
@@ -529,8 +529,8 @@ pub enum FallbackReason {
     Missing,
     /// The import's file is not the one imported.
     Changed,
-    /// Parakeet Ultra, or an import with K-quant weights, with its Labs
-    /// toggle off.
+    /// Parakeet Ultra, TinyASR, or an import with K-quant weights, with its
+    /// Labs toggle off.
     LabsOff,
 }
 
@@ -554,6 +554,9 @@ fn fallback_reason_where(
         },
         TranscriptionModelId::ParakeetUltra => {
             (!crate::labs::parakeet_ultra()).then_some(FallbackReason::LabsOff)
+        }
+        TranscriptionModelId::TinyAsr => {
+            (!crate::labs::tinyasr()).then_some(FallbackReason::LabsOff)
         }
         _ => None,
     }
@@ -2053,8 +2056,12 @@ mod tests {
         // selection gate names LabsOff, as for Parakeet Ultra: the saved
         // choice stays saved and the listener runs the fallback.
         let model = definition(id);
-        assert!(!model.available_where(false, false));
-        assert!(model.available_where(true, false));
+        let labs = |k_quants| super::super::models::ModelLabs {
+            k_quants,
+            ..Default::default()
+        };
+        assert!(!model.available_where(labs(false)));
+        assert!(model.available_where(labs(true)));
         let saved = TranscriptionSelection {
             model: TranscriptionModelId::Custom(id),
             language: "en".into(),
@@ -2081,8 +2088,8 @@ mod tests {
             import_with_types(&plain, None, &AtomicBool::new(false), TensorTypes::STANDARD)
                 .unwrap();
         assert!(!uses_k_quants(plain_id));
-        assert!(definition(plain_id).available_where(false, false));
-        assert!(definition(plain_id).available_where(true, false));
+        assert!(definition(plain_id).available_where(labs(false)));
+        assert!(definition(plain_id).available_where(labs(true)));
         remove(plain_id).unwrap();
         remove(id).unwrap();
         assert!(!is_registered(id));

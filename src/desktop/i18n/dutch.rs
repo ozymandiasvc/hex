@@ -24,6 +24,7 @@ const PARTS: &[&[(&str, &str)]] = &[
     super::remember_redaction::DUTCH,
     super::step_markers::DUTCH,
     super::remote_transcription::DUTCH,
+    super::tinyasr::DUTCH,
     super::models_dev::DUTCH,
     super::capture_intro::DUTCH,
 ];
