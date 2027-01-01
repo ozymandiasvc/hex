@@ -12,12 +12,17 @@ use crate::transcription::gpu_health;
 use crate::transcription::models::{
     TranscriptionModelId, TranscriptionSelection, download_with_progress, model_path, validate,
 };
-use crate::transcription::{pad_gguf_samples, requires_closing_mark, trailing_silence_samples};
+use crate::transcription::pad_gguf_samples;
+
+mod any;
+
+pub use any::LocalTranscriber;
 
 /// A word or segment's start and end (ms from the clip's start) and text.
 pub type TimedSpan = (i64, i64, String);
 
-pub struct LocalTranscriber {
+/// A GGUF model on transcribe.cpp.
+pub struct GgufTranscriber {
     session: OfflineGgufSession,
     selection: TranscriptionSelection,
     options: RunOptions,
@@ -405,16 +410,12 @@ fn read_wav(reader: impl std::io::Read + std::io::Seek) -> Result<Vec<f32>> {
     Ok(samples)
 }
 
-impl LocalTranscriber {
+impl GgufTranscriber {
     /// Loads and prewarms `selection` where Settings › Speech engine says:
     /// on Auto a GPU unless it failed before under its current driver
     /// ([`gpu_health`], #856), on GPU the best GPU, on CPU the CPU. A GPU load
     /// or prewarm that fails retries on the CPU, and when the CPU works the
     /// GPU is remembered as failed.
-    pub fn load(selection: &TranscriptionSelection) -> Result<Self> {
-        Self::load_cancellable(selection, &AtomicBool::new(false))
-    }
-
     pub(crate) fn load_cancellable(
         selection: &TranscriptionSelection,
         canceled: &AtomicBool,
@@ -664,19 +665,6 @@ impl LocalTranscriber {
         self.session.refresh_stream(&self.options);
     }
 
-    /// Silence a live stream of this model hears before it finalizes, the
-    /// same trailing silence its whole-clip runs get.
-    pub(crate) fn stream_trailing_silence(&self) -> usize {
-        trailing_silence_samples(Some(self.model_id()))
-    }
-
-    /// Whether a live stream of this model must end its text with closing
-    /// sentence punctuation before it is trusted, as Unified English's does
-    /// (issue 1933).
-    pub(crate) fn stream_requires_closing_mark(&self) -> bool {
-        requires_closing_mark(Some(self.model_id()))
-    }
-
     /// Whether this model streams with Parakeet's buffered chunk menus, whose
     /// first-word timestamp lags its audio.
     pub(crate) fn streams_buffered_parakeet(&mut self) -> bool {
@@ -696,16 +684,6 @@ impl LocalTranscriber {
     ) -> transcribe_cpp::Result<R> {
         self.session
             .with_stream(&self.options, stream_options, cancel, drive)
-    }
-
-    /// The selection this model was loaded for, so the transcription engine
-    /// can say which model it holds.
-    pub(crate) fn gguf_selection(&self) -> Option<&TranscriptionSelection> {
-        Some(&self.selection)
-    }
-
-    pub(crate) fn matches_selection(&self, selection: &TranscriptionSelection) -> bool {
-        &self.selection == selection
     }
 
     /// The out-of-memory fallback this model took, for the dictation engine
@@ -737,14 +715,7 @@ impl LocalTranscriber {
         Ok(())
     }
 
-    /// Transcribes a complete 16 kHz clip, padded as a dictation's clip is:
-    /// the minimum duration, then Unified English's trailing silence.
-    pub(crate) fn transcribe_clip(&mut self, mut samples: Vec<f32>) -> Result<String> {
-        pad_gguf_samples(&mut samples, Some(self.model_id()));
-        self.transcribe(&samples)
-    }
-
-    /// [`Self::transcribe_clip`] with the model's own segment and word times,
+    /// [`LocalTranscriber::transcribe_clip`] with the model's own segment and word times,
     /// chunked and padded exactly as the untimed run chunks and pads it, so
     /// the text matches and each chunk's times sit on the clip's timeline.
     pub(crate) fn transcribe_timed(
@@ -773,15 +744,6 @@ impl LocalTranscriber {
     /// them. Never the level a caller asked for.
     pub(crate) fn timestamps(&self) -> crate::transcription::transcript::TimestampLevel {
         crate::transcription::gguf_session::timestamp_level(self.finest_timestamps)
-    }
-
-    pub fn device_label(&self) -> &str {
-        &self.device_label
-    }
-
-    /// Where this model runs, for `hex status` and Settings.
-    pub(crate) fn backend(&self) -> &crate::transcription::SpeechBackend {
-        &self.backend
     }
 
     /// Text and word times (ms from the clip's start) for a capture, in
@@ -1025,12 +987,7 @@ impl LocalTranscriber {
         Ok(timed)
     }
 
-    pub fn transcribe(&mut self, samples: &[f32]) -> Result<String> {
-        self.transcribe_with_language(samples)
-            .map(|heard| heard.text)
-    }
-
-    /// [`Self::transcribe`] with the language the model reported hearing.
+    /// [`LocalTranscriber::transcribe`] with the language the model reported hearing.
     pub fn transcribe_with_language(
         &mut self,
         samples: &[f32],
@@ -1181,7 +1138,7 @@ impl ModelSwap {
             SwapState::Ready {
                 selection,
                 transcriber,
-            } => (selection, transcriber.preference),
+            } => (selection, transcriber.preference()),
             SwapState::NeedsReload { selection, device } => (selection, *device),
             SwapState::Reloading {
                 wanted,
@@ -1213,11 +1170,11 @@ impl ModelSwap {
     /// because the running model fills the GPU: then it is dropped, and the
     /// engine reloads the selection once its own model is gone.
     fn place(&mut self, selection: TranscriptionSelection, transcriber: LocalTranscriber) {
-        if transcriber.gpu_full {
+        if transcriber.gpu_full() {
             tracing::info!(
                 "the GPU has no room for the new model beside the running one; loading it in its place"
             );
-            let device = transcriber.preference;
+            let device = transcriber.preference();
             drop(transcriber);
             self.state = SwapState::NeedsReload { selection, device };
         } else {
@@ -1416,7 +1373,7 @@ impl ModelSwap {
             unreachable!();
         };
         self.loaded = selection;
-        self.device = transcriber.preference;
+        self.device = transcriber.preference();
         Some(*transcriber)
     }
 

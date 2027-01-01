@@ -531,8 +531,48 @@ pub(super) fn transcribe_dictation_chunk(
     let samples =
         super::padded_whole_clip(samples, crate::labs::skip_pauses(), Some(model.model_id()));
     model
-        .transcribe_with_language(&samples)
+        .transcribe_piece(&samples)
         .map_err(|error| format!("{error:#}"))
+}
+
+/// Decodes a tail that came out empty again from the start of the last of
+/// `texts`, as a gap is with its neighbours ([`super::pause_seams`]). The new
+/// text replaces that piece's; when there is none, `texts` stays as it was.
+fn decode_tail_again(
+    texts: &mut Vec<String>,
+    spans: &[Range<usize>],
+    clip: &[f32],
+    decode: impl FnOnce(Vec<f32>) -> Result<Heard, String>,
+) -> Option<Heard> {
+    let last = texts.iter().rposition(|text| !text.trim().is_empty())?;
+    let samples = clip.get(spans.get(last)?.start..)?.to_vec();
+    let samples = trim_leading_silence(trim_trailing_silence(samples));
+    let heard = decode(samples)
+        .ok()
+        .filter(|heard| !heard.text.trim().is_empty());
+    if heard.is_some() {
+        texts.truncate(last);
+    } else {
+        tracing::warn!("the end of a dictation holds speech the model wrote nothing for");
+    }
+    heard
+}
+
+/// [`join_transcripts`] for `model`'s pieces.
+fn join_pieces_of(
+    model: crate::transcription::models::TranscriptionModelId,
+    mut prefix: Vec<String>,
+    tail: &str,
+    terms: &[String],
+) -> String {
+    use crate::transcription::models::{ModelRuntime, definition};
+    if matches!(definition(model).runtime, ModelRuntime::TinyAsr(_)) {
+        // With the tail among them: one decoded again keeps its dots too.
+        prefix.push(tail.to_string());
+        crate::transcription::tiny_asr::settle_pauses(&mut prefix);
+        return join_transcripts(prefix, "", terms);
+    }
+    join_transcripts(prefix, tail, terms)
 }
 
 impl Worker {
@@ -606,7 +646,9 @@ impl Worker {
         let tail_skipped = sealed_tail.is_empty()
             || !worth_decoding(detector_heard_nothing(sealed_tail), sealed_tail);
         let windows = super::pause_seams::redecode_windows(&prefix, !tail_skipped);
-        let (prefix, tail_start) = if windows.is_empty() {
+        let spans = prefix.spans.clone();
+        let selection = prefix.selection.clone();
+        let (mut prefix, tail_start) = if windows.is_empty() {
             (prefix.texts, finish.sealed_end)
         } else {
             // Counts only: the transcript is never logged.
@@ -640,7 +682,7 @@ impl Worker {
         let tail_ms = tail.len() / 16;
         let unheard = !tail.is_empty() && detector_heard_nothing(&tail);
         if tail_skipped {
-            let text = join_transcripts(prefix, "", &terms);
+            let text = join_pieces_of(finish.model, prefix, "", &terms);
             let finish_ms = started.elapsed().as_millis() as u64;
             tracing::info!(
                 chunks,
@@ -672,12 +714,28 @@ impl Worker {
         let result = crate::transcription::gguf_session::with_job_cancel(&job.cancel, || {
             offline(model, tail)
         })
-        .map(|tail| {
-            let tail_text = drop_silence_phrase(unheard, tail.text);
+        .map(|mut tail| {
+            tail.text = drop_silence_phrase(unheard, tail.text);
+            let sealed = &clip[tail_start..];
+            if tail.text.trim().is_empty()
+                && crate::transcription::speech_detector::contains_speech(sealed) == Some(true)
+                && let Some(held) = selection.and_then(|selection| held(model, &selection))
+                && let Some(again) = decode_tail_again(&mut prefix, &spans, &clip, |samples| {
+                    crate::dictation::vocabulary::for_capture(&finish.screen_terms, || {
+                        crate::transcription::gguf_session::with_job_cancel(&job.cancel, || {
+                            transcribe_dictation_chunk(held, samples)
+                        })
+                    })
+                })
+            {
+                tail = again;
+                tracing::info!("the tail decoded empty; decoded it again with the piece before");
+            }
+            let tail_text = tail.text;
             // A tail that came out empty heard nothing to report on.
             let language =
                 language((!tail_text.trim().is_empty()).then_some(tail.language.as_deref()));
-            let text = join_transcripts(prefix, &tail_text, &terms);
+            let text = join_pieces_of(finish.model, prefix, &tail_text, &terms);
             let finish_ms = started.elapsed().as_millis() as u64;
             tracing::info!(
                 chunks,
@@ -1140,6 +1198,61 @@ mod tests {
         assert_eq!(prefix.texts, ["", "Later."]);
         assert_eq!(prefix.spans, [0..first, first..len]);
         assert_eq!(prefix.gaps, [0]);
+    }
+
+    /// Regression: a last piece with speech that decoded empty was joined as
+    /// nothing, so the dictation lost its last words and said nothing.
+    #[test]
+    fn an_empty_tail_decodes_again_with_the_piece_before_it() {
+        let texts = || vec!["One.".to_string(), "Two.".into(), String::new()];
+        let spans = [0..10_000, 10_000..30_000, 30_000..40_000];
+        let clip = vec![0.1_f32; 60_000];
+
+        // From the last piece that has text, to the end of the clip.
+        let mut kept = texts();
+        let heard = decode_tail_again(&mut kept, &spans, &clip, |samples| {
+            assert_eq!(samples.len(), 50_000);
+            Ok("Two, and three.".into())
+        });
+        assert_eq!(heard.unwrap().text, "Two, and three.");
+        assert_eq!(kept, ["One."]);
+
+        // Still nothing, or a failure: the words already there stay.
+        for result in [Ok(" ".into()), Err("canceled".to_string())] {
+            let mut kept = texts();
+            assert!(decode_tail_again(&mut kept, &spans, &clip, |_| result).is_none());
+            assert_eq!(kept, texts());
+        }
+
+        // No piece before it: the tail was the whole clip already.
+        let whole = decode_tail_again(&mut Vec::new(), &[], &clip, |_| {
+            panic!("nothing new to decode")
+        });
+        assert!(whole.is_none());
+    }
+
+    #[test]
+    fn only_tinyasr_pieces_have_their_dots_settled() {
+        use crate::transcription::models::TranscriptionModelId;
+        let pieces = || vec!["a cultura de que...".to_string()];
+        let joined = |model, tail| join_pieces_of(model, pieces(), tail, &[]);
+        assert_eq!(
+            joined(TranscriptionModelId::TinyAsr, "Forma parte."),
+            "a cultura de que forma parte."
+        );
+        assert_eq!(
+            joined(TranscriptionModelId::TinyAsr, ""),
+            "a cultura de que."
+        );
+        // A tail decoded again as a piece still has its own.
+        assert_eq!(
+            joined(TranscriptionModelId::TinyAsr, "Forma parte..."),
+            "a cultura de que forma parte."
+        );
+        assert_eq!(
+            joined(selection().model, "Forma parte."),
+            "a cultura de que... Forma parte."
+        );
     }
 
     /// Genuine silence is not a failed chunk: a quiet piece never reaches the

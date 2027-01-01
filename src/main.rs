@@ -103,9 +103,6 @@ mod voice_remote;
 #[cfg(target_os = "windows")]
 mod windows;
 
-// Built and linted before anything calls it: the engine that does comes next.
-use tinyasr as _;
-
 #[cfg(target_os = "macos")]
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;

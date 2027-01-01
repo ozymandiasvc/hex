@@ -1407,6 +1407,18 @@
       "title": "Import audio from the command line"
     },
     {
+      "added": "2026-12-31",
+      "group": "models",
+      "groupTitle": "Models",
+      "id": "tinyasr",
+      "oses": [
+        "windows",
+        "linux"
+      ],
+      "summary": "Offer TinyASR, a very small model from Telegram for English, Spanish, Italian, and Portuguese, in the speech model list",
+      "title": "TinyASR"
+    },
+    {
       "added": "2026-12-30",
       "group": "output",
       "groupTitle": "Output",

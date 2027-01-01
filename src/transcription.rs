@@ -46,6 +46,9 @@ pub(crate) mod speech_detector;
 pub(crate) mod stream;
 pub(crate) mod stream_tuning;
 pub(crate) mod subtitle_credits;
+// Runs on any OS; macOS's `Transcriber` doesn't load it yet.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) mod tiny_asr;
 pub(crate) mod transcript;
 
 /// A local or remote transcription whose result is waited on once by the
