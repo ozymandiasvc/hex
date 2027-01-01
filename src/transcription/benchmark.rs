@@ -10,41 +10,81 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::dictation::{pad_for_parakeet, resample_for_parakeet};
+#[cfg(target_os = "macos")]
 use crate::parakeet::Parakeet;
+#[cfg(not(target_os = "macos"))]
+use crate::transcription::local_transcriber::{self, LocalTranscriber};
+#[cfg(not(target_os = "macos"))]
+use crate::transcription::models::{TranscriptionSelection, definition};
 
 pub enum Backend {
+    #[cfg(target_os = "macos")]
     Onnx,
+    #[cfg(target_os = "macos")]
     TranscribeCpp { model: PathBuf },
+    /// A catalog model as Hex runs it here, in one language or Auto.
+    #[cfg(not(target_os = "macos"))]
+    Installed(TranscriptionSelection),
 }
 
 enum LoadedBackend {
+    #[cfg(target_os = "macos")]
     TranscribeCpp(Box<Parakeet>),
-    #[cfg(feature = "onnx-benchmark")]
+    #[cfg(not(target_os = "macos"))]
+    Installed {
+        name: String,
+        model: Box<LocalTranscriber>,
+    },
+    #[cfg(all(target_os = "macos", feature = "onnx-benchmark"))]
     Onnx(transcribe_rs::onnx::parakeet::ParakeetModel),
 }
 
 impl LoadedBackend {
     fn load(backend: Backend) -> Result<Self> {
         match backend {
+            #[cfg(target_os = "macos")]
             Backend::Onnx => load_onnx(),
+            #[cfg(target_os = "macos")]
             Backend::TranscribeCpp { model } => Ok(Self::TranscribeCpp(Box::new(
                 Parakeet::load_for_benchmark(&model)?,
             ))),
+            #[cfg(not(target_os = "macos"))]
+            Backend::Installed(selection) => {
+                // Settings › Speech engine: a command that runs outside Hex
+                // starts on Auto otherwise.
+                local_transcriber::set_device(local_transcriber::chosen_device());
+                let model = Box::new(LocalTranscriber::load(&selection)?);
+                Ok(Self::Installed {
+                    name: format!(
+                        "{} ({}) on {}",
+                        definition(selection.model).name,
+                        selection.language,
+                        model.device_label()
+                    ),
+                    model,
+                })
+            }
         }
     }
 
     fn name(&self) -> &str {
         match self {
+            #[cfg(target_os = "macos")]
             Self::TranscribeCpp(model) => model.name(),
-            #[cfg(feature = "onnx-benchmark")]
+            #[cfg(not(target_os = "macos"))]
+            Self::Installed { name, .. } => name,
+            #[cfg(all(target_os = "macos", feature = "onnx-benchmark"))]
             Self::Onnx(_) => "transcribe-rs-onnx-int8",
         }
     }
 
     fn transcribe(&mut self, samples: &[f32]) -> Result<String> {
         match self {
+            #[cfg(target_os = "macos")]
             Self::TranscribeCpp(model) => model.transcribe(samples),
-            #[cfg(feature = "onnx-benchmark")]
+            #[cfg(not(target_os = "macos"))]
+            Self::Installed { model, .. } => model.transcribe_clip(samples.to_vec()),
+            #[cfg(all(target_os = "macos", feature = "onnx-benchmark"))]
             Self::Onnx(model) => {
                 use transcribe_rs::onnx::parakeet::{ParakeetParams, TimestampGranularity};
 
@@ -63,7 +103,7 @@ impl LoadedBackend {
     }
 }
 
-#[cfg(feature = "onnx-benchmark")]
+#[cfg(all(target_os = "macos", feature = "onnx-benchmark"))]
 fn load_onnx() -> Result<LoadedBackend> {
     use transcribe_rs::onnx::Quantization;
     use transcribe_rs::onnx::parakeet::ParakeetModel;
@@ -79,7 +119,7 @@ fn load_onnx() -> Result<LoadedBackend> {
     ))
 }
 
-#[cfg(not(feature = "onnx-benchmark"))]
+#[cfg(all(target_os = "macos", not(feature = "onnx-benchmark")))]
 fn load_onnx() -> Result<LoadedBackend> {
     Err(eyre!("the ONNX backend requires --features onnx-benchmark"))
 }

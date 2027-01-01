@@ -357,7 +357,8 @@ service, as `hex transcribe` does) and then selects the model, printing progress
 install`). A Hex that starts while the download runs makes the switch instead.
 `model status`, `devices`, `check`, and `model transcribe` are local tools on Linux
 and Windows and take the selected model unless one is named; macOS answers
-`unsupported`.
+`unsupported`. `model benchmark <manifest>` measures one the same way (see
+[Speech model benchmark](speech-benchmark.md)).
 
 `start` and `restart` keep the `HEX_*` environment (`HEX_RETAIN_DICTATION_AUDIO`,
 `HEX_ENABLE_LLM`, and so on): macOS opens apps without the caller's
